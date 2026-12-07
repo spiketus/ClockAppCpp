@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <chrono>
 #include <cstdio>
+#include <vector>
 
 class Stopwatch {
 public:
@@ -69,9 +70,38 @@ namespace {
     Stopwatch stopwatch;
     CircleButton resetBtn;
     CircleButton toggleBtn;
+    std::vector<long long> laps;
+
+    void format_time(long long elapsed_ms, wchar_t* buffer, size_t buffer_size) {
+        int centis = static_cast<int>((elapsed_ms / 10) % 100); // centiseconds
+        int seconds = static_cast<int>((elapsed_ms / 1000) % 60); // seconds
+        int minutes = static_cast<int>(elapsed_ms / 60000); // minutes
+        swprintf(buffer, buffer_size, L"%02d:%02d.%02d", minutes, seconds, centis);
+    }
+
+    void record_lap() {
+        if(stopwatch.is_running()) {
+            laps.push_back(stopwatch.elapsed_ms());
+        }
+    }
+
+    void toggle_start_stop(){
+        if(stopwatch.is_running()) {
+            stopwatch.stop();
+        } else {
+            stopwatch.start();
+        }
+    }
+
+    void reset_all() {
+        if(!stopwatch.is_running()) {
+            stopwatch.reset();
+            laps.clear();
+        }
+    }
 
     void update_layout(int width, int height) {
-        int buttonY = static_cast<int>(height * 0.72);
+        int buttonY = static_cast<int>(height * 0.56);
         int ofsetX = 78;
 
         resetBtn.cx = width/2 - ofsetX;
@@ -96,18 +126,12 @@ namespace {
         DeleteObject(pen);
 
         HGDIOBJ oldFont = SelectObject(hdc, font);
-        SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, textColor);
 
         RECT textRect = { btn.cx - btn.radius, btn.cy - btn.radius, btn.cx + btn.radius, btn.cy + btn.radius };
 
         DrawTextW(hdc, label, -1, &textRect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         SelectObject(hdc, oldFont);
-        SelectObject(hdc, oldPen);
-        SelectObject(hdc, oldBrush);
-
-        DeleteObject(pen);
-        DeleteObject(brush);
     }
 }
 
@@ -131,18 +155,18 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         
         case WM_LBUTTONDOWN: {
             //use GET_X_LPARAM and GET_Y_LPARAM to extract the x and y coordinates from lParam
-            int x = static_cast<int>(LOWORD(lParam));
-            int y = static_cast<int>(HIWORD(lParam));
+            int x = static_cast<short>(LOWORD(lParam));
+            int y = static_cast<short>(HIWORD(lParam));
 
             if(toggleBtn.contains(x, y)) {
-                if(stopwatch.is_running()) {
-                    stopwatch.stop();
-                } else {
-                    stopwatch.start();
-                }
+                toggle_start_stop();
                 InvalidateRect(hwnd, NULL, FALSE); // Trigger a repaint
             } else if(resetBtn.contains(x, y)) {
-                stopwatch.reset();
+                if(stopwatch.is_running()) {
+                    record_lap();
+                } else {
+                    reset_all();
+                }
                 InvalidateRect(hwnd, NULL, FALSE); // Trigger a repaint
             }
 
@@ -157,11 +181,29 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             return 0;
         }
 
+        case WM_KEYDOWN: {
+            //ignore auto-repeat key presses
+            if((lParam & (1<<30)) != 0) {
+                return 0;
+            }
+
+            if(wParam == VK_SPACE) {
+                toggle_start_stop();
+                InvalidateRect(hwnd, NULL, FALSE); // Trigger a repaint
+            } else if(wParam == 'L') {
+                record_lap();
+                InvalidateRect(hwnd, NULL, FALSE); // Trigger a repaint
+            } else if(wParam == 'R') {
+                reset_all();
+                InvalidateRect(hwnd, NULL, FALSE); // Trigger a repaint
+            }
+            return 0;
+        }
+
         case WM_ERASEBKGND: {
             // Prevent flickering by not erasing the background
             return 1; // Non-zero return value indicates that the background has been erased
         }
-
 
         case WM_PAINT: {    
             PAINTSTRUCT ps{};
@@ -184,12 +226,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 
             //convert elapsed time to seconds and milliseconds
             long long elapsed = stopwatch.elapsed_ms();
-            int centis = static_cast<int>((elapsed / 10) % 100); // centiseconds
-            int seconds = static_cast<int>((elapsed / 1000) % 60); // seconds
-            int minutes = static_cast<int>(elapsed / 60000); // minutes
-
             wchar_t timeText[32]{};
-            swprintf(timeText, 32, L"%02d:%02d.%02d", minutes, seconds, centis);
+            format_time(elapsed, timeText, 32);
 
             //Create a font for the text
             HFONT hFont = CreateFontW(
@@ -201,7 +239,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             SetBkMode(memDC, TRANSPARENT);
             SetTextColor(memDC, RGB(255, 255, 255)); // white text color
 
-            RECT text_rc = {0, 80, width, 200};
+            RECT text_rc = {0, 80, width, 130}; // Centered rectangle for the time text
             DrawTextW(memDC, timeText, -1, &text_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
             // Clean up
@@ -215,29 +253,68 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI"
             );
 
+            bool isRunning = stopwatch.is_running();
+
             draw_button(
                 memDC, resetBtn,
-                RGB(44, 44, 46), RGB(235, 235, 245),
-                L"Reset", btnFont
+                RGB(220, 222, 228), // textColor
+                RGB(38, 38, 42),    // fillColor
+                isRunning ? L"Lap" : L"Reset", btnFont
             );
 
-            bool isRunning = stopwatch.is_running();
-            if (stopwatch.is_running()) {
+            if (isRunning) {
                 draw_button(
                     memDC, toggleBtn,
-                    RGB(58, 18, 18), RGB(255, 69, 58),
+                    RGB(240, 100, 100), RGB(68, 22, 24),
                     L"Stop", btnFont
                 );
             } else {
                 draw_button(
                     memDC, toggleBtn,
-                    RGB(16, 54, 28), RGB(48, 209, 88),
+                    RGB(82, 212, 126), RGB(20, 58, 34),
                     L"Start", btnFont
                 );
             }
 
             // Clean up
             DeleteObject(btnFont);
+
+            // Draw the lap times list
+            if (!laps.empty()) {
+                HFONT lapFont = CreateFontW(
+                    20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                    CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas"
+                );
+
+                HGDIOBJ prevLapFont = SelectObject(memDC, lapFont);
+                SetTextColor(memDC, RGB(200, 205, 215));
+
+                int listTop = resetBtn.cy + resetBtn.radius + 20;
+                int rowHeight = 26;
+                int maxVisible = (height - listTop - 10) / rowHeight;
+
+                int totalLaps = static_cast<int>(laps.size());
+                int shown = 0;
+
+                for (int i = totalLaps - 1; i >= 0 && shown < maxVisible; --i, ++shown) {
+                    wchar_t lapStr[64]{};
+                    wchar_t formatted[32]{};
+                    format_time(laps[i], formatted, 32);
+                    swprintf(lapStr, 64, L"Lap %02d  %ls", i + 1, formatted);
+
+                    RECT rowRect{
+                        20,
+                        listTop + shown * rowHeight,
+                        width - 20,
+                        listTop + (shown + 1) * rowHeight
+                    };
+                    DrawTextW(memDC, lapStr, -1, &rowRect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+                }
+
+                SelectObject(memDC, prevLapFont);
+                DeleteObject(lapFont);
+            }
 
             BitBlt(hdc, 0, 0, width, height, memDC, 0, 0, SRCCOPY);
 
