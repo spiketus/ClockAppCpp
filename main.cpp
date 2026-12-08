@@ -54,7 +54,7 @@ private:
 struct CircleButton {
     int cx = 0;
     int cy = 0;
-    int radius = 38;
+    int radius = 42;
 
     bool contains(int x, int y) const{
         long long dx = static_cast<long long>(x-cx);
@@ -101,8 +101,8 @@ namespace {
     }
 
     void update_layout(int width, int height) {
-        int buttonY = static_cast<int>(height * 0.56);
-        int ofsetX = 78;
+        int buttonY = static_cast<int>(height * 0.48);
+        int ofsetX = 86;
 
         resetBtn.cx = width/2 - ofsetX;
         resetBtn.cy = buttonY;
@@ -112,9 +112,10 @@ namespace {
     }
 
     void draw_button(HDC hdc, const CircleButton& btn, COLORREF textColor, COLORREF fillColor, const wchar_t* label, HFONT font) {
-        // Draw the button circle
+        // Draw the button circle with a subtle iOS-style ring
+        COLORREF ringColor = RGB(58, 58, 62);
         HBRUSH brush = CreateSolidBrush(fillColor);
-        HPEN pen = CreatePen(PS_SOLID, 1, fillColor); // White border
+        HPEN pen = CreatePen(PS_SOLID, 1, ringColor); // White border
 
         HGDIOBJ oldBrush = SelectObject(hdc, brush);
         HGDIOBJ oldPen = SelectObject(hdc, pen);
@@ -231,15 +232,17 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 
             //Create a font for the text
             HFONT hFont = CreateFontW(
-                64, 0, 0, 0, FW_LIGHT, FALSE, FALSE, FALSE,
+                62, 0, 0, 0, FW_LIGHT, FALSE, FALSE, FALSE,
                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                 CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas"
             );
             HGDIOBJ oldFont = SelectObject(memDC, hFont);
             SetBkMode(memDC, TRANSPARENT);
-            SetTextColor(memDC, RGB(255, 255, 255)); // white text color
+            SetTextColor(memDC, RGB(248, 248, 250)); // white text color
 
-            RECT text_rc = {0, 80, width, 130}; // Centered rectangle for the time text
+            int timerBottom = resetBtn.cy - resetBtn.radius - 28;
+            int timerTop = (timerBottom > 140) ? (timerBottom - 96) : 44;
+            RECT text_rc = {0, timerTop, width, timerBottom};
             DrawTextW(memDC, timeText, -1, &text_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
             // Clean up
@@ -248,30 +251,30 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 
             //buttons Reset and Start / Stop
             HFONT btnFont = CreateFontW(
-                16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI"
+                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
             );
 
             bool isRunning = stopwatch.is_running();
 
             draw_button(
                 memDC, resetBtn,
-                RGB(220, 222, 228), // textColor
-                RGB(38, 38, 42),    // fillColor
+                RGB(224, 224, 228), // textColor
+                RGB(34, 34, 38),    // fillColor
                 isRunning ? L"Lap" : L"Reset", btnFont
             );
 
             if (isRunning) {
                 draw_button(
                     memDC, toggleBtn,
-                    RGB(240, 100, 100), RGB(68, 22, 24),
+                    RGB(255, 69, 58), RGB(58, 18, 20),
                     L"Stop", btnFont
                 );
             } else {
                 draw_button(
                     memDC, toggleBtn,
-                    RGB(82, 212, 126), RGB(20, 58, 34),
+                    RGB(48, 209, 88), RGB(12, 46, 26),
                     L"Start", btnFont
                 );
             }
@@ -279,37 +282,50 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             // Clean up
             DeleteObject(btnFont);
 
-            // Draw the lap times list
+            // 4. Laps list below buttons (newest first)
             if (!laps.empty()) {
+                int dividerY = resetBtn.cy + resetBtn.radius + 22;
+                if (dividerY < height - 24) {
+                    HPEN divPen = CreatePen(PS_SOLID, 1, RGB(38, 38, 42));
+                    HGDIOBJ oldDivPen = SelectObject(memDC, divPen);
+                    MoveToEx(memDC, 28, dividerY, nullptr);
+                    LineTo(memDC, width - 28, dividerY);
+                    SelectObject(memDC, oldDivPen);
+                    DeleteObject(divPen);
+                }
+
                 HFONT lapFont = CreateFontW(
-                    20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    19, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                     CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas"
                 );
 
                 HGDIOBJ prevLapFont = SelectObject(memDC, lapFont);
-                SetTextColor(memDC, RGB(200, 205, 215));
 
-                int listTop = resetBtn.cy + resetBtn.radius + 20;
-                int rowHeight = 26;
-                int maxVisible = (height - listTop - 10) / rowHeight;
+                int listTop = dividerY + 10;
+                int rowHeight = 28;
+                int maxVisible = (height - listTop - 12) / rowHeight;
 
                 int totalLaps = static_cast<int>(laps.size());
                 int shown = 0;
+                int colLeft = 32;
+                int colRight = width - 32;
 
                 for (int i = totalLaps - 1; i >= 0 && shown < maxVisible; --i, ++shown) {
-                    wchar_t lapStr[64]{};
-                    wchar_t formatted[32]{};
-                    format_time(laps[i], formatted, 32);
-                    swprintf(lapStr, 64, L"Lap %02d  %ls", i + 1, formatted);
+                    bool isNewest = (i == totalLaps - 1);
+                    SetTextColor(memDC, isNewest ? RGB(248, 248, 250) : RGB(152, 152, 160));
 
-                    RECT rowRect{
-                        20,
-                        listTop + shown * rowHeight,
-                        width - 20,
-                        listTop + (shown + 1) * rowHeight
-                    };
-                    DrawTextW(memDC, lapStr, -1, &rowRect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+                    wchar_t lapLabel[24]{};
+                    wchar_t formatted[32]{};
+                    swprintf(lapLabel, 24, L"Lap %02d", i + 1);
+                    format_time(laps[i], formatted, 32);
+
+                    int rowY = listTop + shown * rowHeight;
+                    RECT leftRect{colLeft, rowY, colRight, rowY + rowHeight};
+                    RECT rightRect{colLeft, rowY, colRight, rowY + rowHeight};
+
+                    DrawTextW(memDC, lapLabel, -1, &leftRect, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+                    DrawTextW(memDC, formatted, -1, &rightRect, DT_SINGLELINE | DT_RIGHT | DT_VCENTER);
                 }
 
                 SelectObject(memDC, prevLapFont);
